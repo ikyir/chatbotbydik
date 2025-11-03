@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Chatbot Hewan Interaktif</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0d6efd" />
+
+  <!-- Bootstrap -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <!-- Ikon -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+
+  <!-- tfjs & Teachable Machine -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.4/dist/teachablemachine-image.min.js"></script>
+
+  <style>
+    /* ====== Layout App ala CS (mobile-first) ====== */
+    html, body { height: 100%; }
+    body { background: #f3f4f6; }
+
+    .app {
+      height: 100dvh; /* gunakan viewport dinamis agar stabil di mobile */
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      overflow: hidden;
+    }
+
+    .app-header {
+      position: sticky; top: 0; z-index: 1030;
+      background: linear-gradient(90deg,#0d6efd,#3b82f6);
+      color: #fff;
+      padding: .75rem .9rem;
+      box-shadow: 0 2px 8px rgba(0,0,0,.12);
+    }
+    .app-header .title {
+      font-weight: 600; letter-spacing:.2px; margin:0;
+    }
+
+    .app-body {
+      background: #e9ecef;
+      overflow: hidden; /* wadah untuk scroll internal */
+    }
+
+    /* Chat wrapper: kartu di desktop, full di mobile */
+    .chat-shell {
+      height: 100%;
+      margin: 0 auto;
+      max-width: 920px;
+      display: grid;
+      grid-template-rows: 1fr;
+      background: #fff;
+      border-radius: 16px 16px 0 0;
+      box-shadow: 0 -2px 10px rgba(0,0,0,.06);
+    }
+    @media (min-width: 992px) {
+      body { background: #e9eef5; }
+      .chat-shell {
+        margin-top: 16px; margin-bottom: 16px;
+        border-radius: 16px;
+        box-shadow: 0 6px 22px rgba(12, 37, 66, .08);
+      }
+    }
+
+    /* Area chat scroll */
+    .chatbox {
+      padding: 18px 14px 12px;
+      overflow-y: auto;
+      scroll-behavior: smooth;
+      background: repeating-linear-gradient(
+        180deg, #ffffff, #ffffff 46px, #fcfcfd 46px, #fcfcfd 92px
+      );
+    }
+
+    /* Bubbles + avatar */
+    .msg {
+      display: grid;
+      grid-template-columns: 40px 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+      align-items: flex-start;
+    }
+    .avatar {
+      width: 40px; height: 40px; border-radius: 999px;
+      display: grid; place-items: center;
+      font-size: 18px; font-weight: 700;
+      color: #fff; user-select: none;
+    }
+    .avatar-bot { background: #0d6efd; }
+    .avatar-user { background: #64748b; }
+
+    .bubble {
+      position: relative;
+      max-width: 100%;
+      display: inline-block;
+      padding: 10px 14px;
+      border-radius: 14px;
+      box-shadow: 0 2px 6px rgba(0,0,0,.05);
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    .bubble-bot {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      color: #0f172a;
+      border-top-left-radius: 6px;
+    }
+    .bubble-user {
+      background: #e8f0fe;
+      border: 1px solid #d6e4ff;
+      color: #0b1736;
+      border-top-right-radius: 6px;
+    }
+    .msg.user { grid-template-columns: 1fr 40px; }
+    .msg.user .avatar { order: 2; }
+    .msg.user .bubble { justify-self: end; }
+
+    .chat-image {
+      display: block;
+      max-width: min(320px, 78vw);
+      height: auto; border-radius: 12px; margin-top: 6px;
+      border: 1px solid #e5e7eb;
+    }
+
+    /* Indikator mengetik */
+    .typing {
+      display: inline-flex; gap: 4px; align-items: center;
+      padding: 8px 12px; border-radius: 999px;
+      background: #eef2ff; border: 1px solid #e0e7ff;
+    }
+    .typing .dot {
+      width: 6px; height: 6px; border-radius: 999px;
+      background: #6366f1; opacity: .5; animation: blink 1.2s infinite;
+    }
+    .typing .dot:nth-child(2){ animation-delay:.2s; }
+    .typing .dot:nth-child(3){ animation-delay:.4s; }
+    @keyframes blink { 0%,80%,100%{opacity:.25} 40%{opacity:1} }
+
+    /* Composer (fixed di bawah) */
+    .composer {
+      position: sticky; bottom: 0; z-index: 1030;
+      background: #fff;
+      box-shadow: 0 -4px 12px rgba(0,0,0,.06);
+      padding: .6rem .6rem .7rem;
+    }
+    .composer .input-group { gap: .5rem; }
+    .composer .form-control {
+      border-radius: 14px; padding: .7rem .9rem;
+      border: 1px solid #dfe3ea;
+    }
+    .composer .btn {
+      border-radius: 12px;
+    }
+
+    /* Aksesibilitas fokus */
+    .btn:focus, .form-control:focus {
+      outline: 3px solid rgba(13,110,253,.2) !important;
+      box-shadow: 0 0 0 4px rgba(13,110,253,.15) !important;
+    }
+
+    /* ==== Override: Avatar user di kanan ==== */
+.msg.user{
+  grid-template-columns: 1fr 40px;   /* bubble di kiri, avatar di kanan */
+}
+.msg.user .avatar{
+  order: 2;                          /* pastikan avatar berada di kolom kanan */
+  justify-self: end;                 /* rapikan menempel ke sisi kanan */
+}
+.msg.user .bubble{
+  order: 1;                          /* bubble sebelum avatar */
+  justify-self: end;                 /* bubble rata kanan */
+}
+/* Sembunyikan spacer kosong yang ditambahkan via JS agar tidak memakan tempat */
+.msg.user > div:empty { display: none; }
+
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- HEADER -->
+    <header class="app-header">
+      <div class="d-flex align-items-center justify-content-between">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-shield-check me-1" aria-hidden="true"></i>
+          <h1 class="title h5 mb-0">Chatbot Deteksi Hewan</h1>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <!-- tombol speaker: buka modal suara -->
+          <button
+            class="btn btn-light btn-sm"
+            type="button"
+            title="Pengaturan Suara Bot"
+            data-bs-toggle="modal"
+            data-bs-target="#voiceModal"
+            aria-label="Buka pengaturan suara bot">
+            <i class="bi bi-megaphone-fill"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- BODY -->
+    <main class="app-body">
+      <section class="chat-shell">
+        <div id="chatbox" class="chatbox">
+          <!-- Sapaan awal -->
+          <div class="msg bot">
+            <div class="avatar avatar-bot" aria-hidden="true">B</div>
+            <div class="bubble bubble-bot">
+              Silakan unggah gambar atau ajukan pertanyaan tentang gajah, kuda, orangutan, kucing atau kelinci.
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- COMPOSER -->
+    <footer class="composer">
+      <div class="container-fluid" style="max-width: 920px;">
+        <div class="input-group">
+          <input type="text" id="user-text" class="form-control" placeholder="Tulis pesan..." aria-label="Ketik pesan untuk chatbot" />
+          <input class="d-none" type="file" id="chat-upload" accept="image/*" />
+          <button class="btn btn-outline-secondary" id="upload-btn" type="button" title="Unggah gambar">
+            <i class="bi bi-image"></i>
+          </button>
+          <button class="btn btn-primary" id="send-btn" type="button" title="Kirim">
+            <i class="bi bi-send-fill"></i>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal Pengaturan Suara -->
+  <div class="modal fade" id="voiceModal" tabindex="-1" aria-hidden="true" aria-labelledby="voiceModalLabel">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h6 class="modal-title" id="voiceModalLabel">Pengaturan Suara Bot</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+        </div>
+        <div class="modal-body">
+          <div class="voice-panel">
+            <div class="row g-2 align-items-end">
+              <div class="col-12 col-md-4">
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="voice-enable">
+                  <label class="form-check-label" for="voice-enable">Suara Bot</label>
+                </div>
+                <div class="small text-muted">Aktifkan agar jawaban bot dibacakan.</div>
+              </div>
+              <div class="col-12 col-md-8">
+                <label class="form-label" for="voice-select">Pilih Voice</label>
+                <select id="voice-select" class="form-select"></select>
+              </div>
+              <div class="col-6">
+                <label class="form-label" for="voice-rate">Kecepatan</label>
+                <input type="range" id="voice-rate" class="form-range" min="0.7" max="1.3" step="0.05" value="1">
+              </div>
+              <div class="col-6">
+                <label class="form-label" for="voice-pitch">Pitch</label>
+                <input type="range" id="voice-pitch" class="form-range" min="0.8" max="1.2" step="0.05" value="1">
+              </div>
+              <div class="col-12 d-grid">
+                <button id="voice-stop" type="button" class="btn btn-outline-secondary">Stop</button>
+              </div>
+            </div>
+          </div>
+          <div class="small text-muted">Pilihan voice bergantung pada perangkat dan browser.</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Selesai</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bootstrap JS -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+  <script>
+  "use strict";
+  document.addEventListener("DOMContentLoaded", () => {
+    /* ===============================
+       UTIL DOM
+       =============================== */
+    const chatbox   = document.getElementById("chatbox");
+    const sendBtn   = document.getElementById("send-btn");
+    const userText  = document.getElementById("user-text");
+    const uploadBtn = document.getElementById("upload-btn");
+    const chatUpload= document.getElementById("chat-upload");
+
+    /* ===============================
+       SUARA BOT (Web Speech API)
+       =============================== */
+    const voiceEnable = document.getElementById("voice-enable");
+    const voiceSelect = document.getElementById("voice-select");
+    const voiceRate   = document.getElementById("voice-rate");
+    const voicePitch  = document.getElementById("voice-pitch");
+    const voiceStop   = document.getElementById("voice-stop");
+
+    let voices = [];
+    let voicesReady = false;
+
+    function loadVoices() {
+      voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+      if (!voiceSelect) return;
+      voiceSelect.innerHTML = "";
+      const preferred = [], others = [];
+      voices.forEach(v => {
+        const lang = (v.lang || "").toLowerCase();
+        if (lang.startsWith("id")) preferred.push(v); else others.push(v);
+      });
+      const ordered = preferred.concat(others);
+      ordered.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = v.name;
+        opt.textContent = `${v.name} (${v.lang})`;
+        voiceSelect.appendChild(opt);
+      });
+      if (preferred.length > 0) voiceSelect.value = preferred[0].name;
+      voicesReady = ordered.length > 0;
+    }
+
+    if ("speechSynthesis" in window) {
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
+    function stripHtml(html) {
+      const div = document.createElement("div");
+      div.innerHTML = html;
+      return (div.textContent || div.innerText || "").trim();
+    }
+
+    function speakBot(text) {
+      if (!voiceEnable?.checked) return;
+      if (!("speechSynthesis" in window)) return;
+      const utterText = stripHtml(text);
+      if (!utterText) return;
+
+      try { window.speechSynthesis.cancel(); } catch {}
+
+      const u = new SpeechSynthesisUtterance(utterText);
+      u.rate  = parseFloat(voiceRate?.value || "1");
+      u.pitch = parseFloat(voicePitch?.value || "1");
+
+      if (voicesReady) {
+        const chosen = voices.find(v => v.name === voiceSelect?.value);
+        if (chosen) u.voice = chosen;
+      }
+      if (!u.voice && voicesReady) {
+        const idVoice = voices.find(v => (v.lang || "").toLowerCase().startsWith("id"));
+        if (idVoice) u.voice = idVoice;
+      }
+
+      try { window.speechSynthesis.speak(u); } catch (e) { console.warn("Speech failed:", e); }
+    }
+
+    voiceEnable?.addEventListener("change", () => {
+      if (voiceEnable.checked) {
+        speakBot("Suara bot diaktifkan.");
+      } else {
+        try { window.speechSynthesis.cancel(); } catch {}
+      }
+    });
+    voiceStop?.addEventListener("click", () => { try { window.speechSynthesis.cancel(); } catch {} });
+
+    /* ===============================
+       RENDER PESAN
+       =============================== */
+    function el(tag, cls, html){
+      const e=document.createElement(tag);
+      if(cls) e.className=cls;
+      if(html!==undefined) e.innerHTML=html;
+      return e;
+    }
+
+    function addMsg(text, sender="bot", readAloud=true){
+      const row = el("div", "msg " + (sender==="user"?"user":"bot"));
+      const av  = el("div", "avatar " + (sender==="user"?"avatar-user":"avatar-bot"));
+      av.textContent = sender==="user" ? "U" : "B";
+      const bubble = el("div", "bubble " + (sender==="user"?"bubble-user":"bubble-bot"), text);
+      row.appendChild(av);
+      if(sender==="user"){
+        row.appendChild(el("div","")); // spacer kolom kiri
+        row.insertBefore(bubble, av);  // bubble dulu, lalu avatar (grid order di CSS)
+      }else{
+        row.appendChild(bubble);
+      }
+      chatbox.appendChild(row);
+      chatbox.scrollTop = chatbox.scrollHeight;
+      if(sender==="bot" && readAloud) speakBot(text);
+    }
+
+    function addImageMsg(dataUrl){
+      const wrap = document.createElement("div");
+      wrap.innerHTML = `Gambar diunggah:<br>`;
+      const img = el("img","chat-image");
+      img.src = dataUrl; img.alt="Gambar yang diunggah";
+      wrap.appendChild(img);
+      addMsg(wrap.innerHTML, "user", false);
+    }
+
+    /* Indikator mengetik ala CS */
+    let typingRow = null;
+    function showTyping(){
+      if(typingRow) return;
+      typingRow = el("div","msg bot");
+      const av  = el("div","avatar avatar-bot","B");
+      const bubble = el("div","bubble bubble-bot");
+      const t = el("div","typing");
+      t.appendChild(el("span","dot")); t.appendChild(el("span","dot")); t.appendChild(el("span","dot"));
+      bubble.appendChild(t);
+      typingRow.appendChild(av); typingRow.appendChild(bubble);
+      chatbox.appendChild(typingRow);
+      chatbox.scrollTop = chatbox.scrollHeight;
+    }
+    function hideTyping(){
+      if(!typingRow) return;
+      typingRow.remove(); typingRow=null;
+    }
+
+    /* ===============================
+       LOGIKA TANYA JAWAB SEDERHANA
+       =============================== */
+    function getAnimalInfo(label){
+      const d = {
+        gajah: "Gajah — Sifat: sosial, penyayang, cerdas. Ciri: tubuh besar, belalai panjang. Kebiasaan: hidup berkelompok, mandi lumpur.",
+        kuda: "Kuda — Sifat: energik, setia. Ciri: tubuh ramping, kaki kuat. Kebiasaan: merumput, berlari cepat, mudah dilatih.",
+        orangutan: "Orangutan — Sifat: cerdas, pemalu, cenderung menyendiri. Ciri: bulu kemerahan, lengan panjang. Kebiasaan: tinggal di pohon, makan buah, membuat sarang.",
+        kucing: "Kucing — Sifat: mandiri, penasaran, penyayang; Ciri: berbulu halus, bermata tajam, berkumis panjang; Kebiasaan: tidur lama, menjilati tubuh, dan menggaruk permukaan.",
+        kelinci: "Kelinci — Sifat: lembut, penakut, dan ramah; Ciri: berbulu halus, telinga panjang, gigi depan besar; Kebiasaan: melompat, menggigit benda, dan makan sayuran."
+      };
+      return d[label] || "";
+    }
+
+    function handleUserQuestion(text) {
+      const q = (text || "").toLowerCase();
+      showTyping();
+      setTimeout(() => {
+        hideTyping();
+        if (q.includes("gajah"))         addMsg(getAnimalInfo("gajah"), "bot");
+        else if (q.includes("kuda"))     addMsg(getAnimalInfo("kuda"), "bot");
+        else if (q.includes("orangutan"))addMsg(getAnimalInfo("orangutan"), "bot");
+        else if (q.includes("kucing"))addMsg(getAnimalInfo("kucing"), "bot");
+        else if (q.includes("kelinci"))addMsg(getAnimalInfo("kelinci"), "bot");
+        else addMsg("Saya hanya menjelaskan tentang gajah, kuda, orangutan, kucing atau kelinci.", "bot");
+      }, 600); // delay kecil agar terasa natural
+    }
+
+    /* ===============================
+       KIRIM PESAN
+       =============================== */
+    function sendMessage(){
+      const message = userText.value.trim();
+      if(!message) return;
+      addMsg(message, "user", false);
+      userText.value="";
+      userText.focus();
+      handleUserQuestion(message);
+    }
+    sendBtn.addEventListener("click", sendMessage);
+    userText.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); sendMessage(); }
+    });
+
+    /* ===============================
+       UNGGAH GAMBAR + DETEKSI
+       =============================== */
+    uploadBtn.addEventListener("click", () => chatUpload.click());
+    const MODEL_URL = "https://teachablemachine.withgoogle.com/models/l8F6NLMjy/";
+    let model = null;
+
+    (async function initModelSafely(){
+      try {
+        if (!window.tmImage || !window.tf) throw new Error("Library Teachable Machine/TensorFlow belum siap.");
+        model = await tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+        console.log("Model dimuat.");
+      } catch (e) {
+        console.warn("Model tidak dimuat:", e.message);
+        addMsg("Model deteksi belum dapat dimuat. Fitur chat tetap bisa digunakan.", "bot");
+      }
+    })();
+
+    chatUpload.addEventListener("change", async (event) => {
+      try {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          const dataUrl = e.target.result;
+          addImageMsg(dataUrl);
+          runPredictionOnDataURL(dataUrl);
+        };
+        reader.readAsDataURL(file);
+        event.target.value = "";
+      } catch (err) {
+        console.error(err);
+        addMsg("Kesalahan: Gagal memproses unggahan.", "bot");
+      }
+    });
+
+    async function runPredictionOnDataURL(dataUrl) {
+      try {
+        if (!model) { addMsg("Model belum siap. Coba lagi beberapa detik.", "bot"); return; }
+        const img = new Image(); img.src = dataUrl; await img.decode();
+
+        const prediction = await model.predict(img);
+        const sorted = prediction.slice().sort((a, b) => b.probability - a.probability);
+        const top = sorted[0];
+        const label = (top && top.className || "").toLowerCase();
+        const confidence = (top && top.probability) || 0;
+
+        const valid = ["gajah", "kuda", "orangutan", "kucing", "kelinci"];
+        const threshold = 0.7;
+        const totalValid = prediction
+          .filter(p => valid.includes((p.className || "").toLowerCase()))
+          .reduce((s, p) => s + (p.probability || 0), 0);
+
+        showTyping();
+        setTimeout(() => {
+          hideTyping();
+          if (!valid.includes(label) || confidence < threshold || totalValid < 0.9) {
+            addMsg("Peringatan: gambar tidak dikenali. Unggah gambar gajah, kuda, orangutan, kucing atau kelinci.", "bot");
+          } else {
+            addMsg(`Deteksi: <strong>${label.toUpperCase()}</strong> (keyakinan ${(confidence * 100).toFixed(1)}%).`, "bot");
+            setTimeout(() => addMsg(getAnimalInfo(label), "bot"), 250);
+          }
+        }, 500);
+      } catch (err) {
+        console.error(err);
+        addMsg("Kesalahan: Gagal melakukan prediksi gambar.", "bot");
+      }
+    }
+
+    /* ===============================
+       HANDLING ERROR GLOBAL
+       =============================== */
+    window.addEventListener("error", (e) => {
+      console.warn("Error global:", e.message);
+      addMsg("Terjadi kesalahan skrip, namun chatbot tetap berjalan.", "bot");
+    });
+  });
+  </script>
+</body>
+</html>
